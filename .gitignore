@@ -1,3 +1,10 @@
 node_modules/
 백업/
 Config.json
+database.sqlite
+database.sqlite-shm
+database.sqlite-wal
+certs/
+admin-client/keys/
+admin-client/admin.config.json
+.env
