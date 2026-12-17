@@ -1,25 +1,24 @@
 {
     "name": "discordbot",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "type": "module",
     "main": "index.js",
+    "engines": {
+        "node": ">=20.0.0"
+    },
     "scripts": {
         "start": "node index.js",
-        "dev": "nodemon --experimental-modules index.js",
-        "test": "echo \"Error: no test specified\" && exit 1"
+        "dev": "nodemon index.js",
+        "keygen": "node admin-client/keygen.js",
+        "admin": "node admin-client/app.js"
     },
-    "author": "",
+    "author": "SKYcat-lang",
     "license": "ISC",
     "keywords": [],
     "dependencies": {
-        "@discordjs/rest": "^1.7.1",
-        "axios": "^1.4.0",
-        "body-parser": "^1.20.2",
-        "discord-api-types": "^0.37.42",
-        "discord.js": "^14.14.1",
-        "express": "^4.19.2",
-        "fs": "0.0.1-security",
-        "sqlite3": "^5.1.7"
+        "better-sqlite3": "^12.8.0",
+        "discord.js": "^14.28.1",
+        "express": "^5.3.0"
     },
-    "description": ""
+    "description": "약식 재판과 추천 기능을 통한 서버 민간 관리자"
 }

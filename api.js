@@ -1,134 +1,237 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import https from 'node:https';
 import express from 'express';
-import bodyParser from 'body-parser';
-import db from './database.js';
+import {
+    listUsers,
+    getCredit,
+    setCredit,
+    adjustCredit,
+    deleteUser,
+} from './services/creditService.js';
+import { createEd25519Verifier } from './security/ed25519Auth.js';
 
-import config from './Config.json' assert { type: 'json' };
-
-const app = express();
-app.use(bodyParser.json());
-
-const authenticateApiKey = (req, res, next) => {
-	const apiKey = req.headers['api-key'];
-	console.log(`Received API key: ${apiKey}`); // 로그에 API 키 출력
-	if (apiKey === config.API_KEY) {
-		next();
-	} else {
-		res.status(403).json({ error: 'Unauthorized' });
-	}
+function formatDiscordProfile(user) {
+    if (!user) return null;
+    return {
+        username: user.username ?? null,
+        globalName: user.globalName ?? null,
+        avatarUrl: typeof user.displayAvatarURL === 'function'
+            ? user.displayAvatarURL({ size: 128 })
+            : null,
+    };
 }
 
-// 모든 사용자의 소셜 크레딧 조회 API
-app.get('/api/users/social-credit', (req, res) => {
-	// 데이터베이스에서 모든 사용자의 소셜 크레딧을 조회
-	db.all("SELECT user_id, social_credit FROM users", (err, rows) => {
-		if (err) {
-			console.error(err.message);
-			return res.status(500).json({ error: 'Internal server error' });
-		}
-		if (rows.length > 0) {
-			res.json(rows);
-		} else {
-			res.status(404).json({ error: 'No users found' });
-		}
-	});
-});
+async function resolveProfile(client, userId, { fetchRemote = false } = {}) {
+    if (!client?.users) return null;
+    const cached = client.users.cache?.get?.(userId);
+    if (cached) return formatDiscordProfile(cached);
+    if (!fetchRemote || typeof client.users.fetch !== 'function') return null;
 
+    try {
+        const fetched = await client.users.fetch(userId);
+        return formatDiscordProfile(fetched);
+    } catch {
+        return null;
+    }
+}
 
-// GET 요청을 위한 소셜 크레딧 조회 API
-app.get('/api/users/:userId/social-credit', authenticateApiKey, (req, res) => {
-	const { userId } = req.params;
+export function createAdminApp({ publicKeyPem, client = null, getActiveTrials = () => [] }) {
+    const app = express();
+    const verifySignature = createEd25519Verifier({ publicKeyPem });
 
-	// 데이터베이스에서 userId에 해당하는 소셜 크레딧을 조회
-	db.get("SELECT social_credit FROM users WHERE user_id = ?", [userId], (err, row) => {
-		if (err) {
-			console.error(err.message);
-			return res.status(500).json({ error: 'Internal server error' });
-		}
-		if (row) {
-			res.json({ social_credit: row.social_credit });
-		} else {
-			// 사용자가 존재하지 않는 경우, 새로운 사용자를 생성하고 기본값으로 0을 설정합니다.
-			db.run("INSERT INTO users (user_id, social_credit) VALUES (?, ?)", [userId, 0], (err) => {
-				if (err) {
-					console.error(err.message);
-					return res.status(500).json({ error: 'Internal server error' });
-				}
-				// 새로운 사용자가 생성되었으므로 다시 조회하여 소셜 크레딧을 반환합니다.
-				db.get("SELECT social_credit FROM users WHERE user_id = ?", [userId], (err, newRow) => {
-					if (err) {
-						console.error(err.message);
-						return res.status(500).json({ error: 'Internal server error' });
-					}
-					res.json({ social_credit: newRow.social_credit });
-				});
-			});
-		}
-	});
-});
+    app.disable('x-powered-by');
+    app.use(
+        express.json({
+            limit: '64kb',
+            verify: (req, _res, buf) => {
+                req.rawBody = buf;
+            },
+        })
+    );
 
-// 소셜 크레딧 삭제 API
-app.delete('/api/users/:userId/social-credit', authenticateApiKey, (req, res) => {
-	const { userId } = req.params;
+    app.use((req, res, next) => {
+        if (!req.socket?.authorized) {
+            return res.status(401).json({ error: 'mTLS 클라이언트 인증서가 검증되지 않았습니다.' });
+        }
 
-	// 데이터베이스에서 userId에 해당하는 사용자 레코드를 삭제
-	db.run("DELETE FROM users WHERE user_id = ?", [userId], (err) => {
-		if (err) {
-			console.error(err.message);
-			return res.status(500).json({ error: 'Internal server error' });
-		}
-		res.sendStatus(200);
-	});
-});
+        const result = verifySignature({
+            method: req.method,
+            pathWithQuery: req.originalUrl,
+            headers: req.headers,
+            rawBody: req.rawBody ?? Buffer.alloc(0),
+        });
 
-// 소셜 크레딧 업데이트 API
-app.put('/api/users/:userId/social-credit', authenticateApiKey, (req, res) => {
-	const { userId } = req.params;
-	const { social_credit: socialCredit } = req.body;
+        if (!result.ok) {
+            return res.status(result.status).json({ error: result.error });
+        }
 
-	db.run(`INSERT INTO users (user_id, social_credit) VALUES (?, ?)
-          ON CONFLICT(user_id) DO UPDATE SET social_credit = ?`,
-		[userId, socialCredit, socialCredit],
-		(err) => {
-			if (err) {
-				console.error(err.message);
-				return res.status(500).json({ error: 'Internal server error' });
-			}
-			res.sendStatus(200);
-		});
-});
+        return next();
+    });
 
-// 소셜 크레딧 증가 API
-app.post('/api/users/:userId/social-credit/increase', authenticateApiKey, (req, res) => {
-	const { userId } = req.params;
-	const { amount } = req.body;
+    app.get('/admin/status', (_req, res) => {
+        const guilds = client?.guilds?.cache
+            ? Array.from(client.guilds.cache.values()).map((g) => ({
+                id: g.id,
+                name: g.name,
+                memberCount: g.memberCount ?? null,
+            }))
+            : [];
 
-	db.run(`INSERT INTO users (user_id, social_credit) VALUES (?, ?)
-          ON CONFLICT(user_id) DO UPDATE SET social_credit = social_credit + ?`,
-		[userId, amount, amount],
-		(err) => {
-			if (err) {
-				console.error(err.message);
-				return res.status(500).json({ error: 'Internal server error' });
-			}
-			res.sendStatus(200);
-		});
-});
+        const activeTrials = typeof getActiveTrials === 'function' ? getActiveTrials() : [];
 
-// 소셜 크레딧 감소 API
-app.post('/api/users/:userId/social-credit/decrease', authenticateApiKey, (req, res) => {
-	const { userId } = req.params;
-	const { amount } = req.body;
+        res.json({
+            ok: true,
+            bot: {
+                ready: Boolean(client?.isReady?.()),
+                tag: client?.user?.tag ?? null,
+                userId: client?.user?.id ?? null,
+                ping: Number.isFinite(client?.ws?.ping) ? client.ws.ping : null,
+                uptimeMs: client?.uptime ?? 0,
+                guilds,
+            },
+            totalUsers: listUsers().length,
+            activeTrials,
+            nodeVersion: process.version,
+            serverTime: Date.now(),
+        });
+    });
 
-	db.run(`INSERT INTO users (user_id, social_credit) VALUES (?, ?)
-          ON CONFLICT(user_id) DO UPDATE SET social_credit = social_credit - ?`,
-		[userId, -amount, amount],
-		(err) => {
-			if (err) {
-				console.error(err.message);
-				return res.status(500).json({ error: 'Internal server error' });
-			}
-			res.sendStatus(200);
-		});
-});
+    app.get('/admin/users', async (req, res) => {
+        try {
+            const rows = listUsers();
+            const fetchMissing = req.query.fetchMissing === '1' || req.query.fetchMissing === 'true';
+            let remainingFetchBudget = fetchMissing ? 25 : 0;
 
-export default app;
+            const users = [];
+            for (const row of rows) {
+                let profile = await resolveProfile(client, row.user_id, { fetchRemote: false });
+                if (!profile && remainingFetchBudget > 0) {
+                    remainingFetchBudget -= 1;
+                    profile = await resolveProfile(client, row.user_id, { fetchRemote: true });
+                }
+                users.push({
+                    user_id: row.user_id,
+                    social_credit: row.social_credit,
+                    profile,
+                });
+            }
+
+            res.json({ users });
+        } catch (error) {
+            console.error('[Admin API] 유저 목록 조회 실패:', error.message);
+            res.status(500).json({ error: 'Internal server error' });
+        }
+    });
+
+    app.get('/admin/users/:userId', async (req, res) => {
+        try {
+            const { userId } = req.params;
+            const socialCredit = getCredit(userId);
+            if (socialCredit === null) {
+                return res.status(404).json({ error: '해당 사용자를 찾을 수 없습니다.' });
+            }
+            const profile = await resolveProfile(client, userId, { fetchRemote: true });
+            return res.json({
+                user_id: userId,
+                social_credit: socialCredit,
+                profile,
+            });
+        } catch (error) {
+            return res.status(400).json({ error: error.message });
+        }
+    });
+
+    app.put('/admin/users/:userId', (req, res) => {
+        try {
+            const { userId } = req.params;
+            const updated = setCredit(userId, req.body?.social_credit);
+            return res.json(updated);
+        } catch (error) {
+            return res.status(400).json({ error: error.message });
+        }
+    });
+
+    app.post('/admin/users/:userId/adjust', (req, res) => {
+        try {
+            const { userId } = req.params;
+            const updated = adjustCredit(userId, req.body?.amount);
+            return res.json(updated);
+        } catch (error) {
+            return res.status(400).json({ error: error.message });
+        }
+    });
+
+    app.delete('/admin/users/:userId', (req, res) => {
+        try {
+            const { userId } = req.params;
+            const result = deleteUser(userId);
+            return res.json({ ok: true, deleted: result.deleted });
+        } catch (error) {
+            return res.status(400).json({ error: error.message });
+        }
+    });
+
+    app.use((err, _req, res, _next) => {
+        if (err?.type === 'entity.parse.failed') {
+            return res.status(400).json({ error: '유효하지 않은 JSON 본문입니다.' });
+        }
+        console.error('[Admin API] 처리되지 않은 오류:', err?.message || err);
+        return res.status(500).json({ error: 'Internal server error' });
+    });
+
+    return app;
+}
+
+export function startAdminServer({ config, client = null, getActiveTrials = () => [] }) {
+    if (!config.ADMIN_ENABLED) {
+        console.log('[Admin API] ADMIN_ENABLED=false 설정으로 관리 서버를 시작하지 않습니다.');
+        return null;
+    }
+
+    const certsDir = config.ADMIN_CERTS_DIR;
+    const caPath = path.join(certsDir, 'ca.crt');
+    const certPath = path.join(certsDir, 'server.crt');
+    const keyPath = path.join(certsDir, 'server.key');
+    const pubKeyPath = path.join(certsDir, 'admin_sign_public.pem');
+
+    const requiredFiles = [caPath, certPath, keyPath, pubKeyPath];
+    const missing = requiredFiles.filter((p) => !fs.existsSync(p));
+    if (missing.length > 0) {
+        console.warn(
+            `[Admin API] ${certsDir} 내 mTLS/Ed25519 공개키 파일이 없어 관리 서버를 건너뜁니다. node admin-client/keygen.js 로 생성하세요.`
+        );
+        return null;
+    }
+
+    const ca = fs.readFileSync(caPath);
+    const cert = fs.readFileSync(certPath);
+    const key = fs.readFileSync(keyPath);
+    const publicKeyPem = fs.readFileSync(pubKeyPath, 'utf8');
+
+    const app = createAdminApp({ publicKeyPem, client, getActiveTrials });
+
+    const server = https.createServer(
+        {
+            key,
+            cert,
+            ca,
+            requestCert: true,
+            rejectUnauthorized: true,
+            minVersion: 'TLSv1.3',
+        },
+        app
+    );
+
+    server.listen(config.ADMIN_PORT, config.ADMIN_HOST, () => {
+        const addr = server.address();
+        const port = typeof addr === 'object' && addr ? addr.port : config.ADMIN_PORT;
+        console.log(
+            `[Admin API] mTLS(TLS 1.3) + Ed25519 보안 관리 서버가 ${config.ADMIN_HOST}:${port} 에서 실행 중입니다.`
+        );
+    });
+
+    return { server, app };
+}
+
+export default startAdminServer;

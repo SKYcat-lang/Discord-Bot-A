@@ -1,0 +1,9 @@
+{
+    "prefix": "!",
+    "TOKEN": "YOUR_DISCORD_BOT_TOKEN",
+    "clientId": "934128483121131520",
+    "ADMIN_ENABLED": true,
+    "ADMIN_HOST": "0.0.0.0",
+    "ADMIN_PORT": 3000,
+    "ADMIN_CERTS_DIR": "./certs"
+}

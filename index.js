@@ -1,21 +1,16 @@
 import { Client, Collection, GatewayIntentBits, Partials, REST, Routes } from 'discord.js';
 import fs from 'node:fs';
-import { readFile } from 'fs/promises';
-import api from './api.js';
-import { registerMessageTracker } from './commands/trial.js';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadConfig } from './config.js';
+import { startAdminServer } from './api.js';
+import { registerMessageTracker, getActiveTrials } from './commands/trial.js';
 
-const loadConfig = async () => {
-    try {
-        const data = await readFile('./Config.json', 'utf8');
-        return JSON.parse(data);
-    } catch (error) {
-        console.error('Config 파일 로딩 실패: ', error);
-        return {};  // 오류 발생 시 빈 객체 반환
-    }
-};
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const loadCommands = async (client) => {
-    const commandFiles = fs.readdirSync('./commands').filter(file => file.endsWith('.js'));
+    const commandsDir = path.join(__dirname, 'commands');
+    const commandFiles = fs.readdirSync(commandsDir).filter(file => file.endsWith('.js'));
     return Promise.all(commandFiles.map(async (file) => {
         const command = await import(`./commands/${file}`);
         client.commands.set(command.data.name, command);
@@ -24,18 +19,13 @@ const loadCommands = async (client) => {
 };
 
 const main = async () => {
-    const config = await loadConfig();
-    const { clientId, prefix, TOKEN, API_PORT, API_KEY } = config || {};  // config가 undefined일 경우를 대비
+    const config = loadConfig();
+    const { clientId, TOKEN } = config;
 
-    if (!clientId || !prefix || !TOKEN || !API_PORT || !API_KEY) {
-        console.error('Config 파일의 필수 값이 누락되었습니다.');
+    if (!clientId || !TOKEN) {
+        console.error('Config 파일 또는 환경변수의 필수 값(clientId, TOKEN)이 누락되었습니다.');
         return;
     }
-
-    const port = API_PORT || 3000;
-    api.listen(port, () => {
-      console.log(`API 서버가 ${port} 포트에서 실행중입니다.`);
-    });
 
     const client = new Client({
         intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
@@ -44,8 +34,10 @@ const main = async () => {
 
     client.commands = new Collection();
     const commands = await loadCommands(client);
-    
+
     registerMessageTracker(client);
+
+    startAdminServer({ config, client, getActiveTrials });
 
     client.once('ready', async () => {
         console.log('디스코드 봇이 준비되었습니다.');
