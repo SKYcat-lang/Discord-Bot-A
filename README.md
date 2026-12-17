@@ -10,6 +10,20 @@
 
 ---
 
+## 기존 GCE 서버 업데이트 시 주의사항 (`Config.json` / `database.sqlite` 보존)
+이번 패치부터 실운영 토큰과 DB 보존을 위해 `Config.json`과 `database.sqlite`의 Git 추적이 해제되었습니다. 기존 서버에서 업데이트할 때는 아래 순서로 1회 백업 후 반영하세요:
+
+```bash
+cp Config.json Config.json.bak && cp database.sqlite database.sqlite.bak
+git fetch origin && git reset --hard origin/main
+mv Config.json.bak Config.json && mv database.sqlite.bak database.sqlite
+npm install
+```
+
+이 1회 전환을 마치고 나면 두 파일이 `.gitignore`에 의해 보호되므로, 이후 `git pull` 시에는 덮어쓰거나 삭제되지 않습니다.
+
+---
+
 ## GCE 서버 설정 및 실행 방법
 
 1. **패키지 설치**
