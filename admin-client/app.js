@@ -3,15 +3,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SAFE_GCP_ID_RE = /^[a-zA-Z0-9._-]+$/;
 
 function parseArgs(argv) {
     const opts = {
         openBrowser: true,
+        enableIap: true,
         configPath: path.join(__dirname, 'admin.config.json'),
         localUiPortOverride: null,
     };
@@ -20,6 +23,8 @@ function parseArgs(argv) {
         const arg = argv[i];
         if (arg === '--no-open') {
             opts.openBrowser = false;
+        } else if (arg === '--no-iap') {
+            opts.enableIap = false;
         } else if (arg === '--config' && argv[i + 1]) {
             opts.configPath = path.resolve(argv[++i]);
         } else if (arg === '--port' && argv[i + 1]) {
@@ -31,8 +36,13 @@ function parseArgs(argv) {
 
 function loadAdminConfig(configPath) {
     const defaults = {
-        serverHost: '35.197.101.175',
-        serverPort: 3000,
+        useIapTunnel: true,
+        iapProject: 'keen-apogee-416409',
+        iapZone: 'asia-northeast3-a',
+        iapInstance: 'discord-bot-seoul',
+        iapRemotePort: 3443,
+        serverHost: '127.0.0.1',
+        serverPort: 13000,
         localUiPort: 4000,
         keysDir: './keys',
     };
@@ -42,6 +52,11 @@ function loadAdminConfig(configPath) {
     try {
         const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
         return {
+            useIapTunnel: parsed.useIapTunnel !== undefined ? Boolean(parsed.useIapTunnel) : defaults.useIapTunnel,
+            iapProject: String(parsed.iapProject || defaults.iapProject),
+            iapZone: String(parsed.iapZone || defaults.iapZone),
+            iapInstance: String(parsed.iapInstance || defaults.iapInstance),
+            iapRemotePort: Number(parsed.iapRemotePort || defaults.iapRemotePort),
             serverHost: String(parsed.serverHost || defaults.serverHost),
             serverPort: Number(parsed.serverPort || defaults.serverPort),
             localUiPort: Number(parsed.localUiPort || defaults.localUiPort),
@@ -152,6 +167,23 @@ function proxyToRemote({ host, port, creds, method, remotePath, rawBody }) {
     });
 }
 
+function probeTcpPort(host, port, timeoutMs = 400) {
+    return new Promise((resolve) => {
+        const socket = net.connect({ host, port });
+        let settled = false;
+        const done = (ok) => {
+            if (settled) return;
+            settled = true;
+            socket.destroy();
+            resolve(ok);
+        };
+        socket.setTimeout(timeoutMs);
+        socket.once('connect', () => done(true));
+        socket.once('timeout', () => done(false));
+        socket.once('error', () => done(false));
+    });
+}
+
 function readRawBody(req, maxBytes = 64 * 1024) {
     return new Promise((resolve, reject) => {
         const chunks = [];
@@ -206,11 +238,172 @@ export function startLocalMasterApp(cliArgs = process.argv.slice(2)) {
         currentCfg.localUiPort = opts.localUiPortOverride;
     }
 
+    let iapChild = null;
+    let iapPollTimer = null;
+    let iapGeneration = 0;
+    let iapStatus = {
+        state: currentCfg.useIapTunnel && opts.enableIap ? 'starting' : 'disabled',
+        detail: currentCfg.useIapTunnel && opts.enableIap ? 'IAP 터널 초기화 대기 중' : '직접 연결 모드',
+    };
+
     const resolveKeysDir = () => (
         path.isAbsolute(currentCfg.keysDir)
             ? currentCfg.keysDir
             : path.resolve(configDir, currentCfg.keysDir)
     );
+
+    const stopIapTunnel = () => {
+        iapGeneration += 1;
+        if (iapPollTimer) {
+            clearTimeout(iapPollTimer);
+            iapPollTimer = null;
+        }
+        if (iapChild) {
+            const child = iapChild;
+            iapChild = null;
+            try {
+                child.kill('SIGTERM');
+            } catch {
+                // ignore already-exited child
+            }
+        }
+    };
+
+    const startIapTunnelIfNeeded = async () => {
+        stopIapTunnel();
+        const myGen = iapGeneration;
+
+        if (!currentCfg.useIapTunnel || !opts.enableIap) {
+            iapStatus = { state: 'disabled', detail: '직접 연결 모드' };
+            return;
+        }
+
+        if (
+            !SAFE_GCP_ID_RE.test(currentCfg.iapProject)
+            || !SAFE_GCP_ID_RE.test(currentCfg.iapZone)
+            || !SAFE_GCP_ID_RE.test(currentCfg.iapInstance)
+        ) {
+            iapStatus = { state: 'error', detail: '유효하지 않은 IAP 프로젝트/존/인스턴스 이름입니다.' };
+            return;
+        }
+
+        iapStatus = {
+            state: 'starting',
+            detail: `${currentCfg.iapInstance}:${currentCfg.iapRemotePort} -> 127.0.0.1:${currentCfg.serverPort} 연결 중...`,
+        };
+
+        const alreadyOpen = await probeTcpPort('127.0.0.1', currentCfg.serverPort, 400);
+        if (myGen !== iapGeneration) return;
+
+        if (alreadyOpen) {
+            iapStatus = {
+                state: 'external',
+                detail: `기존 터널 포트(127.0.0.1:${currentCfg.serverPort}) 재사용 중`,
+            };
+            console.log(`🔗 [IAP] 기존 로컬 터널 포트 127.0.0.1:${currentCfg.serverPort}를 재사용합니다.`);
+            return;
+        }
+
+        const gcloudBin = process.platform === 'win32' ? 'gcloud.cmd' : 'gcloud';
+        const args = [
+            'compute',
+            'start-iap-tunnel',
+            currentCfg.iapInstance,
+            String(currentCfg.iapRemotePort),
+            `--local-host-port=127.0.0.1:${currentCfg.serverPort}`,
+            `--zone=${currentCfg.iapZone}`,
+            `--project=${currentCfg.iapProject}`,
+            '--quiet',
+        ];
+
+        console.log(`🔐 [IAP] 터널 시작: ${currentCfg.iapInstance} (${currentCfg.iapZone}) 포트 ${currentCfg.iapRemotePort} -> 127.0.0.1:${currentCfg.serverPort}`);
+
+        let lastStderrLine = '';
+        let child;
+        try {
+            child = spawn(gcloudBin, args, {
+                stdio: ['ignore', 'ignore', 'pipe'],
+                windowsHide: true,
+                shell: process.platform === 'win32',
+            });
+        } catch (error) {
+            iapStatus = { state: 'error', detail: `gcloud 실행 실패: ${error.message}` };
+            return;
+        }
+
+        iapChild = child;
+
+        child.stderr.setEncoding('utf8');
+        child.stderr.on('data', (chunk) => {
+            const lines = String(chunk).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+            if (lines.length > 0) {
+                lastStderrLine = lines[lines.length - 1];
+            }
+        });
+
+        child.on('error', (error) => {
+            if (myGen !== iapGeneration) return;
+            iapChild = null;
+            if (iapPollTimer) {
+                clearTimeout(iapPollTimer);
+                iapPollTimer = null;
+            }
+            const msg = error.code === 'ENOENT'
+                ? 'Google Cloud SDK(gcloud)가 설치되어 있지 않습니다.'
+                : `gcloud 실행 오류: ${error.message}`;
+            iapStatus = { state: 'error', detail: msg };
+            console.error(`❌ [IAP] ${msg}`);
+        });
+
+        child.on('exit', (code) => {
+            if (myGen !== iapGeneration) return;
+            iapChild = null;
+            if (iapPollTimer) {
+                clearTimeout(iapPollTimer);
+                iapPollTimer = null;
+            }
+            const detail = lastStderrLine || `gcloud 터널 프로세스 종료 (코드 ${code})`;
+            iapStatus = { state: 'error', detail };
+            console.error(`❌ [IAP] 터널 종료: ${detail}`);
+        });
+
+        let attempts = 0;
+        const maxAttempts = 60;
+        const checkReady = async () => {
+            if (myGen !== iapGeneration || !iapChild) return;
+            attempts += 1;
+            const ok = await probeTcpPort('127.0.0.1', currentCfg.serverPort, 300);
+            if (myGen !== iapGeneration || !iapChild) return;
+            if (ok) {
+                iapStatus = {
+                    state: 'ready',
+                    detail: `IAP 터널 연결됨 (127.0.0.1:${currentCfg.serverPort} → ${currentCfg.iapInstance}:${currentCfg.iapRemotePort})`,
+                };
+                console.log(`✅ [IAP] 터널 준비 완료: 127.0.0.1:${currentCfg.serverPort}`);
+                return;
+            }
+            if (attempts >= maxAttempts) {
+                iapStatus = {
+                    state: 'error',
+                    detail: lastStderrLine || 'IAP 터널 연결 시간 초과 (gcloud auth login 및 IAP 권한을 확인하세요)',
+                };
+                return;
+            }
+            iapPollTimer = setTimeout(checkReady, 500);
+        };
+        iapPollTimer = setTimeout(checkReady, 500);
+    };
+
+    const cleanup = () => {
+        stopIapTunnel();
+    };
+    process.on('exit', cleanup);
+    const onSignal = () => {
+        cleanup();
+        process.exit(0);
+    };
+    process.once('SIGINT', onSignal);
+    process.once('SIGTERM', onSignal);
 
     const csrfToken = crypto.randomBytes(32).toString('hex');
     const uiTemplate = fs.readFileSync(path.join(__dirname, 'ui.html'), 'utf8');
@@ -246,6 +439,12 @@ export function startLocalMasterApp(cliArgs = process.argv.slice(2)) {
             if (pathname === '/local-api/config' && req.method === 'GET') {
                 const creds = loadClientCredentials(resolveKeysDir());
                 sendJson(res, 200, {
+                    useIapTunnel: currentCfg.useIapTunnel,
+                    iapProject: currentCfg.iapProject,
+                    iapZone: currentCfg.iapZone,
+                    iapInstance: currentCfg.iapInstance,
+                    iapRemotePort: currentCfg.iapRemotePort,
+                    iapStatus,
                     serverHost: currentCfg.serverHost,
                     serverPort: currentCfg.serverPort,
                     localUiPort: currentCfg.localUiPort,
@@ -258,8 +457,14 @@ export function startLocalMasterApp(cliArgs = process.argv.slice(2)) {
             if (pathname === '/local-api/config' && req.method === 'PUT') {
                 const raw = await readRawBody(req);
                 const body = JSON.parse(raw.toString('utf8') || '{}');
-                const nextHost = String(body.serverHost || '').trim();
+                const nextUseIap = body.useIapTunnel !== undefined ? Boolean(body.useIapTunnel) : currentCfg.useIapTunnel;
+                const nextHost = nextUseIap ? '127.0.0.1' : String(body.serverHost || '').trim();
                 const nextPort = Number(body.serverPort);
+                const nextIapProject = String(body.iapProject ?? currentCfg.iapProject).trim();
+                const nextIapZone = String(body.iapZone ?? currentCfg.iapZone).trim();
+                const nextIapInstance = String(body.iapInstance ?? currentCfg.iapInstance).trim();
+                const nextIapRemotePort = Number(body.iapRemotePort ?? currentCfg.iapRemotePort);
+
                 if (!nextHost || nextHost.length > 255) {
                     sendJson(res, 400, { error: '유효한 서버 호스트/IP를 입력하세요.' });
                     return;
@@ -268,14 +473,50 @@ export function startLocalMasterApp(cliArgs = process.argv.slice(2)) {
                     sendJson(res, 400, { error: '포트는 1~65535 사이의 정수여야 합니다.' });
                     return;
                 }
-                currentCfg.serverHost = nextHost;
-                currentCfg.serverPort = nextPort;
+                if (nextUseIap) {
+                    if (
+                        !SAFE_GCP_ID_RE.test(nextIapProject)
+                        || !SAFE_GCP_ID_RE.test(nextIapZone)
+                        || !SAFE_GCP_ID_RE.test(nextIapInstance)
+                    ) {
+                        sendJson(res, 400, { error: '유효한 GCP 프로젝트 ID, 존, VM 이름을 입력하세요.' });
+                        return;
+                    }
+                    if (!Number.isInteger(nextIapRemotePort) || nextIapRemotePort < 1 || nextIapRemotePort > 65535) {
+                        sendJson(res, 400, { error: '원격 컨테이너 포트는 1~65535 사이의 정수여야 합니다.' });
+                        return;
+                    }
+                }
+
+                currentCfg = {
+                    ...currentCfg,
+                    useIapTunnel: nextUseIap,
+                    iapProject: nextIapProject,
+                    iapZone: nextIapZone,
+                    iapInstance: nextIapInstance,
+                    iapRemotePort: nextIapRemotePort,
+                    serverHost: nextHost,
+                    serverPort: nextPort,
+                };
                 fs.writeFileSync(opts.configPath, JSON.stringify(currentCfg, null, 2) + '\n', 'utf8');
+                await startIapTunnelIfNeeded();
                 sendJson(res, 200, {
                     ok: true,
+                    useIapTunnel: currentCfg.useIapTunnel,
+                    iapProject: currentCfg.iapProject,
+                    iapZone: currentCfg.iapZone,
+                    iapInstance: currentCfg.iapInstance,
+                    iapRemotePort: currentCfg.iapRemotePort,
+                    iapStatus,
                     serverHost: currentCfg.serverHost,
                     serverPort: currentCfg.serverPort,
                 });
+                return;
+            }
+
+            if (pathname === '/local-api/iap/restart' && req.method === 'POST') {
+                await startIapTunnelIfNeeded();
+                sendJson(res, 200, { ok: true, iapStatus });
                 return;
             }
 
@@ -317,13 +558,25 @@ export function startLocalMasterApp(cliArgs = process.argv.slice(2)) {
         }
     });
 
+    server.on('close', () => {
+        cleanup();
+        process.removeListener('exit', cleanup);
+        process.removeListener('SIGINT', onSignal);
+        process.removeListener('SIGTERM', onSignal);
+    });
+
     server.listen(currentCfg.localUiPort, '127.0.0.1', () => {
         const addr = server.address();
         const port = typeof addr === 'object' && addr ? addr.port : currentCfg.localUiPort;
         const url = `http://127.0.0.1:${port}`;
         const creds = loadClientCredentials(resolveKeysDir());
         console.log(`\n🛡️  Discord-Bot-A 마스터 관리 콘솔이 실행되었습니다: ${url}`);
-        console.log(`🎯 대상 GCE 서버: https://${currentCfg.serverHost}:${currentCfg.serverPort}`);
+        if (currentCfg.useIapTunnel && opts.enableIap) {
+            console.log(`🎯 대상 GCE VM(IAP): ${currentCfg.iapInstance} (${currentCfg.iapZone}) 원격 포트 ${currentCfg.iapRemotePort}`);
+            startIapTunnelIfNeeded();
+        } else {
+            console.log(`🎯 대상 서버(직접 연결): https://${currentCfg.serverHost}:${currentCfg.serverPort}`);
+        }
         if (!creds.ready) {
             console.warn('⚠️  키 파일이 아직 생성되지 않았습니다. node admin-client/keygen.js 를 먼저 실행하세요.');
         }
@@ -332,7 +585,7 @@ export function startLocalMasterApp(cliArgs = process.argv.slice(2)) {
         }
     });
 
-    return { server, csrfToken };
+    return { server, csrfToken, stopIapTunnel };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {

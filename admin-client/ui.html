@@ -210,10 +210,12 @@
         <h1>
           Discord-Bot-A 마스터 콘솔
           <span id="secBadge" class="badge">mTLS TLS 1.3 + Ed25519</span>
+          <span id="iapBadge" class="badge warn">IAP 확인 중...</span>
         </h1>
         <div id="targetInfo" class="subline">대상 서버 불러오는 중...</div>
       </div>
       <div class="actions">
+        <button id="btnRestartIap">터널 재시작</button>
         <button id="btnTest">연결 테스트</button>
         <button id="btnRefresh" class="primary">새로고침</button>
         <button id="btnSettings">연결 설정</button>
@@ -288,13 +290,35 @@
   <div id="settingsModal" class="modal-backdrop">
     <div class="modal">
       <h3>GCE 원격 서버 연결 설정</h3>
-      <div class="field">
-        <label for="cfgHost">서버 IP / 호스트</label>
-        <input id="cfgHost" type="text" placeholder="35.197.101.175" />
+      <div class="field" style="flex-direction: row; align-items: center; gap: 8px;">
+        <input id="cfgUseIap" type="checkbox" style="width: auto;" />
+        <label for="cfgUseIap" style="margin: 0; color: var(--text);">Google Cloud IAP 터널 자동 연결 (외부 3000/3443 포트 차단)</label>
+      </div>
+      <div id="iapFields">
+        <div class="field">
+          <label for="cfgIapProject">GCP 프로젝트 ID</label>
+          <input id="cfgIapProject" type="text" placeholder="keen-apogee-416409" />
+        </div>
+        <div class="field">
+          <label for="cfgIapZone">존 (Zone)</label>
+          <input id="cfgIapZone" type="text" placeholder="asia-northeast3-a" />
+        </div>
+        <div class="field">
+          <label for="cfgIapInstance">VM 인스턴스 이름</label>
+          <input id="cfgIapInstance" type="text" placeholder="discord-bot-seoul" />
+        </div>
+        <div class="field">
+          <label for="cfgIapRemotePort">원격 컨테이너 포트</label>
+          <input id="cfgIapRemotePort" type="number" min="1" max="65535" placeholder="3443" />
+        </div>
       </div>
       <div class="field">
-        <label for="cfgPort">Admin HTTPS 포트</label>
-        <input id="cfgPort" type="number" min="1" max="65535" />
+        <label for="cfgHost">서버 IP / 호스트 (IAP 사용 시 127.0.0.1 고정)</label>
+        <input id="cfgHost" type="text" placeholder="127.0.0.1" />
+      </div>
+      <div class="field">
+        <label for="cfgPort">로컬 터널 포트 / 직접 연결 HTTPS 포트</label>
+        <input id="cfgPort" type="number" min="1" max="65535" placeholder="13000" />
       </div>
       <div class="actions" style="justify-content: flex-end;">
         <button id="btnCloseModal" type="button">취소</button>
@@ -350,12 +374,55 @@
       return parts.join(' ');
     }
 
+    let iapPollHandle = null;
+
+    function applyIapBadge(iapStatus, useIapTunnel) {
+      const badge = document.getElementById('iapBadge');
+      if (!useIapTunnel || !iapStatus || iapStatus.state === 'disabled') {
+        badge.textContent = 'IAP 비활성 (직접 연결)';
+        badge.className = 'badge warn';
+        return;
+      }
+      if (iapStatus.state === 'ready' || iapStatus.state === 'external') {
+        badge.textContent = iapStatus.state === 'external' ? 'IAP 터널 재사용 중' : 'IAP 터널 연결됨';
+        badge.className = 'badge';
+        badge.title = iapStatus.detail || '';
+      } else if (iapStatus.state === 'starting') {
+        badge.textContent = 'IAP 터널 연결 중...';
+        badge.className = 'badge warn';
+        badge.title = iapStatus.detail || '';
+      } else {
+        badge.textContent = 'IAP 터널 오류';
+        badge.className = 'badge err';
+        badge.title = iapStatus.detail || '';
+      }
+    }
+
+    function syncIapFieldsVisibility() {
+      const checked = document.getElementById('cfgUseIap').checked;
+      document.getElementById('iapFields').style.display = checked ? 'block' : 'none';
+      document.getElementById('cfgHost').disabled = checked;
+      if (checked) {
+        document.getElementById('cfgHost').value = '127.0.0.1';
+      }
+    }
+
     async function loadConfigInfo() {
       const cfg = await localFetch('/local-api/config');
+      const modeText = cfg.useIapTunnel
+        ? `IAP 터널 (${cfg.iapInstance} / ${cfg.iapZone}:${cfg.iapRemotePort}) → https://127.0.0.1:${cfg.serverPort}`
+        : `직접 연결: https://${cfg.serverHost}:${cfg.serverPort}`;
       document.getElementById('targetInfo').textContent =
-        `연결 대상: https://${cfg.serverHost}:${cfg.serverPort} (로컬 UI 포트 ${cfg.localUiPort})`;
+        `${modeText} · 로컬 UI 포트 ${cfg.localUiPort}`;
+      document.getElementById('cfgUseIap').checked = Boolean(cfg.useIapTunnel);
+      document.getElementById('cfgIapProject').value = cfg.iapProject || '';
+      document.getElementById('cfgIapZone').value = cfg.iapZone || '';
+      document.getElementById('cfgIapInstance').value = cfg.iapInstance || '';
+      document.getElementById('cfgIapRemotePort').value = cfg.iapRemotePort || 3443;
       document.getElementById('cfgHost').value = cfg.serverHost;
       document.getElementById('cfgPort').value = cfg.serverPort;
+      syncIapFieldsVisibility();
+      applyIapBadge(cfg.iapStatus, cfg.useIapTunnel);
 
       const badge = document.getElementById('secBadge');
       if (!cfg.keysReady) {
@@ -584,11 +651,38 @@
       }
     }
 
+    function scheduleIapPoll() {
+      if (iapPollHandle) clearTimeout(iapPollHandle);
+      iapPollHandle = setTimeout(async () => {
+        try {
+          const cfg = await loadConfigInfo();
+          if (cfg.iapStatus?.state === 'starting') {
+            scheduleIapPoll();
+          } else if (cfg.iapStatus?.state === 'ready' || cfg.iapStatus?.state === 'external') {
+            await refreshAll(false);
+          } else if (cfg.iapStatus?.state === 'error') {
+            showBanner(`IAP 터널 오류: ${cfg.iapStatus.detail}`, 'error');
+          }
+        } catch {
+          // ignore poll errors
+        }
+      }, 1500);
+    }
+
     async function refreshAll(fetchMissing = false) {
       clearBanner();
       try {
         const cfg = await loadConfigInfo();
         if (!cfg.keysReady) return;
+        if (cfg.useIapTunnel && cfg.iapStatus?.state === 'starting') {
+          showBanner(`IAP 터널을 연결 중입니다... 잠시 후 자동으로 불러옵니다.`, 'success');
+          scheduleIapPoll();
+          return;
+        }
+        if (cfg.useIapTunnel && cfg.iapStatus?.state === 'error') {
+          showBanner(`IAP 터널 오류: ${cfg.iapStatus.detail}`, 'error');
+          return;
+        }
         await Promise.all([loadStatus(), loadUsers(fetchMissing)]);
       } catch (error) {
         const badge = document.getElementById('secBadge');
@@ -598,6 +692,16 @@
       }
     }
 
+    document.getElementById('btnRestartIap').addEventListener('click', async () => {
+      clearBanner();
+      try {
+        const res = await localFetch('/local-api/iap/restart', { method: 'POST' });
+        showBanner(`IAP 터널을 재시작했습니다: ${res.iapStatus?.detail || ''}`, 'success');
+        await refreshAll(false);
+      } catch (error) {
+        showBanner(`IAP 터널 재시작 실패: ${error.message}`, 'error');
+      }
+    });
     document.getElementById('btnRefresh').addEventListener('click', () => refreshAll(false));
     document.getElementById('btnFetchProfiles').addEventListener('click', () => refreshAll(true));
     document.getElementById('btnTest').addEventListener('click', async () => {
@@ -620,14 +724,21 @@
     });
 
     const modal = document.getElementById('settingsModal');
+    document.getElementById('cfgUseIap').addEventListener('change', syncIapFieldsVisibility);
     document.getElementById('btnSettings').addEventListener('click', () => modal.classList.add('show'));
     document.getElementById('btnCloseModal').addEventListener('click', () => modal.classList.remove('show'));
     document.getElementById('btnSaveCfg').addEventListener('click', async () => {
       try {
+        const useIap = document.getElementById('cfgUseIap').checked;
         await localFetch('/local-api/config', {
           method: 'PUT',
           body: JSON.stringify({
-            serverHost: document.getElementById('cfgHost').value.trim(),
+            useIapTunnel: useIap,
+            iapProject: document.getElementById('cfgIapProject').value.trim(),
+            iapZone: document.getElementById('cfgIapZone').value.trim(),
+            iapInstance: document.getElementById('cfgIapInstance').value.trim(),
+            iapRemotePort: Number(document.getElementById('cfgIapRemotePort').value),
+            serverHost: useIap ? '127.0.0.1' : document.getElementById('cfgHost').value.trim(),
             serverPort: Number(document.getElementById('cfgPort').value),
           }),
         });

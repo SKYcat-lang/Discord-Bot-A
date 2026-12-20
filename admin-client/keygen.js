@@ -254,10 +254,14 @@ function main() {
     fs.writeFileSync(path.join(serverBundleDir, 'admin_sign_public.pem'), signPubPem, 'utf8');
 
     if (opts.writeConfig && !fs.existsSync(opts.configPath)) {
-        const primaryHost = opts.ips[0] || DEFAULT_IP;
         const cfg = {
-            serverHost: primaryHost,
-            serverPort: Number.isInteger(opts.port) && opts.port > 0 ? opts.port : 3000,
+            useIapTunnel: true,
+            iapProject: 'keen-apogee-416409',
+            iapZone: 'asia-northeast3-a',
+            iapInstance: 'discord-bot-seoul',
+            iapRemotePort: 3443,
+            serverHost: '127.0.0.1',
+            serverPort: 13000,
             localUiPort: 4000,
             keysDir: './keys',
         };
@@ -273,8 +277,9 @@ function main() {
     console.log('  2. server.crt');
     console.log('  3. server.key');
     console.log('  4. admin_sign_public.pem');
-    console.log('\n👉 위 4개 파일을 GCE 서버의 봇 디렉터리 내 ./certs/ 폴더로 복사한 뒤 봇을 재시작하세요.');
-    console.log('   예) gcloud compute scp ... ./certs/ 또는 SFTP 업로드 후 mkdir -p ~/Discord-Bot-A/certs\n');
+    console.log('\n👉 원클릭 IAP 업로드 스크립트로 서울 GCE 서버(/opt/discord-bot-a/certs/)에 배포할 수 있습니다:');
+    console.log('   - Windows: admin-client\\upload-certs-iap.bat');
+    console.log('   - macOS/Linux: ./admin-client/upload-certs-iap.sh\n');
 }
 
 main();
