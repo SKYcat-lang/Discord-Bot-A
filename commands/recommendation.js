@@ -1,7 +1,7 @@
 import { ContextMenuCommandBuilder, ApplicationCommandType, EmbedBuilder } from 'discord.js';
-import axios from 'axios';
+import { adjustCredit } from '../services/creditService.js';
+
 const userLog = {};
-const API_KEY = '';
 
 export const data = new ContextMenuCommandBuilder()
     .setName('Recommend Post')
@@ -32,33 +32,14 @@ export const execute = async (interaction) => {
         return false;
     }
 
-    const getSocialCredit = async (userId) => {
-        try {
-            const response = await axios.get(
-                `http://localhost:3000/api/users/${userId}/social-credit`,
-                { headers: { 'api-key': API_KEY } }
-            );
-            return response.data.social_credit;
-        } catch (error) {
-            console.error('사회 신용 점수 조회에 실패했습니다. : ', error);
-            return null;
-        }
-    };
-    const postIncreaseSocialCredit = async (userId, amount) => {
-        try {
-            await axios.post(
-                `http://localhost:3000/api/users/${userId}/social-credit/increase`,
-                { amount },
-                { headers: { 'api-key': API_KEY } }
-            );
-            return amount; // 감소된 크레딧 값 반환
-        } catch (error) {
-            console.error('사회 신용 점수 감소에 실패했습니다. : ', error);
-            return null;
-        }
-    };
-    
-    await postIncreaseSocialCredit(msg.author.id, 2);
+    try {
+        adjustCredit(msg.author.id, 2);
+    } catch (error) {
+        console.error('사회 신용 점수 증가에 실패했습니다. : ', error);
+        await interaction.reply({ content: '소셜 크레딧 반영 중 오류가 발생했습니다.', ephemeral: true });
+        return false;
+    }
+
     userLog[today].push(user.id);
 
     const avatarURL = msg.author.displayAvatarURL({ format: 'png', dynamic: true, size: 2048 });

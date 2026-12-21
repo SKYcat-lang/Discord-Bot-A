@@ -7,9 +7,7 @@ import {
   ApplicationCommandType,
   StringSelectMenuBuilder,
 } from "discord.js";
-import axios from "axios";
-import config from "../Config.json" assert { type: "json" };
-const API_KEY = config.API_KEY;
+import { getOrCreateCredit, adjustCredit } from "../services/creditService.js";
 
 // ======================
 // 🔹 전역 상태
@@ -386,32 +384,6 @@ export const execute = async (interaction) => {
       .setFooter({ text: "투표가 끝났습니다." })
       .setTimestamp();
 
-    const getSocialCredit = async (userId) => {
-      try {
-        const response = await axios.get(
-          `http://localhost:3000/api/users/${userId}/social-credit`,
-          { headers: { "api-key": API_KEY } }
-        );
-        return response.data.social_credit;
-      } catch (error) {
-        console.error("사회 신용 점수 확인에 실패했습니다. : ", error);
-        return null;
-      }
-    };
-    const postSocialCredit = async (userId, amount) => {
-      try {
-        await axios.post(
-          `http://localhost:3000/api/users/${userId}/social-credit/decrease`,
-          { amount },
-          { headers: { "api-key": API_KEY } }
-        );
-        return amount; // 감소된 크레딧 값 반환
-      } catch (error) {
-        console.error("사회 신용 점수 감소에 실패했습니다. : ", error);
-        return null;
-      }
-    };
-
     if (
       trialobj[msg.id].vtA > trialobj[msg.id].vtB &&
       trialobj[msg.id].vtA > 2
@@ -419,8 +391,13 @@ export const execute = async (interaction) => {
       let member = await interaction.guild.members.fetch(msg.author.id);
       let credit = Number(trialobj[msg.id].vtA - 1);
       //let socialCredit = await postDecreaseSocialCredit(1234, credit)
-      let SocialCredit = await getSocialCredit(msg.author.id);
-      await postSocialCredit(msg.author.id, credit);
+      let SocialCredit = 0;
+      try {
+        SocialCredit = getOrCreateCredit(msg.author.id);
+        adjustCredit(msg.author.id, -credit);
+      } catch (error) {
+        console.error("사회 신용 점수 업데이트에 실패했습니다. : ", error);
+      }
       exampleEmbed.addFields({
         name: " ",
         value: `\`\`해당 채팅에 대한 처벌이 가결되었습니다.\n(소셜 크레딧 ${credit} 차감, 소셜 크레딧: ${
@@ -460,6 +437,20 @@ export const execute = async (interaction) => {
     }
     delete trialobj[msg.id];
   });
+};
+
+export const getActiveTrials = () => {
+  const now = Date.now();
+  return Object.entries(trialobj).map(([messageId, t]) => ({
+    messageId,
+    authorId: t.msgAuthor?.id ?? null,
+    authorUsername: t.msgAuthor?.username ?? null,
+    content: t.msgContent,
+    yesVotes: t.vtA,
+    noVotes: t.vtB,
+    startTime: t.startTime,
+    remainingMs: Math.max(0, t.startTime + 90000 - now),
+  }));
 };
 
 // ======================

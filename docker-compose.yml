@@ -1,0 +1,18 @@
+services:
+  discord-bot-a:
+    image: ghcr.io/skycat-lang/discord-bot-a:latest
+    container_name: discord-bot-a
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DB_PATH: /app/data/database.sqlite
+      ADMIN_CERTS_DIR: /app/certs
+      ADMIN_HOST: "0.0.0.0"
+      ADMIN_PORT: "3000"
+    ports:
+      - "3443:3000"
+    volumes:
+      - ./data:/app/data
+      - ./certs:/app/certs:ro

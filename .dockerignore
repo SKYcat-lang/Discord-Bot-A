@@ -1,0 +1,13 @@
+.git
+.github
+node_modules
+admin-client
+certs
+data
+백업
+Config.json
+database.sqlite
+database.sqlite-shm
+database.sqlite-wal
+.env
+*.log

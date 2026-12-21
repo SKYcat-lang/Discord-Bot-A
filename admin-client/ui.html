@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Discord-Bot-A 마스터 관리 콘솔</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --panel: #181c26;
+      --panel-alt: #1f2533;
+      --border: #2c3446;
+      --text: #eef1f7;
+      --muted: #98a2b3;
+      --accent: #5865f2;
+      --accent-hover: #4752c4;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px 16px 64px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 18px 20px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      margin-bottom: 20px;
+    }
+    .brand { display: flex; flex-direction: column; gap: 4px; }
+    .brand h1 { margin: 0; font-size: 1.25rem; display: flex; align-items: center; gap: 10px; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.75rem;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.14);
+      color: #4ade80;
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      font-weight: 600;
+    }
+    .badge.warn {
+      background: rgba(245, 158, 11, 0.14);
+      color: #fbbf24;
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+    .badge.err {
+      background: rgba(239, 68, 68, 0.14);
+      color: #f87171;
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+    .subline { color: var(--muted); font-size: 0.85rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      font-weight: 500;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover { background: #293145; border-color: #3f4b66; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover { background: var(--accent-hover); }
+    button.danger { background: rgba(239, 68, 68, 0.15); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5; }
+    button.danger:hover { background: rgba(239, 68, 68, 0.28); }
+    button.sm { padding: 4px 9px; font-size: 0.8rem; }
+    input {
+      background: #10131a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-size: 0.875rem;
+    }
+    input:focus { outline: none; border-color: var(--accent); }
+    .banner {
+      padding: 12px 16px;
+      border-radius: 10px;
+      margin-bottom: 16px;
+      font-size: 0.9rem;
+      display: none;
+    }
+    .banner.show { display: block; }
+    .banner.error { background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.4); color: #fecaca; }
+    .banner.success { background: rgba(34, 197, 94, 0.14); border: 1px solid rgba(34, 197, 94, 0.4); color: #bbf7d0; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .card-label { color: var(--muted); font-size: 0.8rem; margin-bottom: 6px; }
+    .card-value { font-size: 1.35rem; font-weight: 700; }
+    .card-sub { color: var(--muted); font-size: 0.8rem; margin-top: 4px; }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
+      margin-bottom: 20px;
+    }
+    .panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .panel-header h2 { margin: 0; font-size: 1.05rem; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td {
+      text-align: left;
+      padding: 11px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 0.8rem; }
+    .user-cell { display: flex; align-items: center; gap: 10px; }
+    .avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--panel-alt);
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    .user-meta { display: flex; flex-direction: column; }
+    .user-name { font-weight: 600; }
+    .user-id { color: var(--muted); font-size: 0.78rem; font-family: ui-monospace, SFMono-Regular, monospace; cursor: pointer; }
+    .score-pill {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      background: rgba(88, 101, 242, 0.16);
+      color: #a5b4fc;
+    }
+    .score-pill.neg { background: rgba(239, 68, 68, 0.16); color: #fca5a5; }
+    .score-pill.pos { background: rgba(34, 197, 94, 0.16); color: #86efac; }
+    .row-actions { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .inline-input { width: 78px; padding: 4px 8px; font-size: 0.82rem; }
+    .empty { color: var(--muted); text-align: center; padding: 24px 0; font-size: 0.9rem; }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+    }
+    .modal-backdrop.show { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 440px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .modal h3 { margin: 0 0 14px; }
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+    .field label { font-size: 0.82rem; color: var(--muted); }
+    .guild-chip {
+      display: inline-block;
+      margin: 3px 6px 3px 0;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      font-size: 0.78rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>
+          Discord-Bot-A 마스터 콘솔
+          <span id="secBadge" class="badge">mTLS TLS 1.3 + Ed25519</span>
+          <span id="iapBadge" class="badge warn">IAP 확인 중...</span>
+        </h1>
+        <div id="targetInfo" class="subline">대상 서버 불러오는 중...</div>
+      </div>
+      <div class="actions">
+        <button id="btnRestartIap">터널 재시작</button>
+        <button id="btnTest">연결 테스트</button>
+        <button id="btnRefresh" class="primary">새로고침</button>
+        <button id="btnSettings">연결 설정</button>
+      </div>
+    </header>
+
+    <div id="alertBanner" class="banner"></div>
+
+    <section class="grid">
+      <div class="card">
+        <div class="card-label">봇 상태</div>
+        <div id="statBotState" class="card-value">-</div>
+        <div id="statBotTag" class="card-sub">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Discord 핑 / 업타임</div>
+        <div id="statPing" class="card-value">-</div>
+        <div id="statUptime" class="card-sub">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">등록 유저 / 활성 재판</div>
+        <div id="statCounts" class="card-value">-</div>
+        <div id="statLatency" class="card-sub">응답 지연: -</div>
+      </div>
+      <div class="card">
+        <div class="card-label">참여 서버</div>
+        <div id="statGuilds" class="card-sub">-</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>진행 중인 약식 재판</h2>
+      </div>
+      <div id="trialsArea" class="empty">데이터를 불러오지 않았습니다.</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>소셜 크레딧 관리</h2>
+        <div class="toolbar">
+          <input id="searchInput" type="search" placeholder="User ID 또는 닉네임 검색" />
+          <button id="btnFetchProfiles">미확인 닉네임 불러오기</button>
+        </div>
+      </div>
+
+      <form id="addUserForm" class="toolbar" style="margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--border);">
+        <input id="newUserId" type="text" placeholder="Discord User ID (숫자)" required />
+        <input id="newUserScore" type="number" step="1" value="0" placeholder="초기 점수" required style="width: 110px;" />
+        <button type="submit" class="primary">유저 추가 / 점수 설정</button>
+      </form>
+
+      <div style="overflow-x: auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>유저</th>
+              <th>소셜 크레딧</th>
+              <th>빠른 조정</th>
+              <th>직접 설정</th>
+              <th>관리</th>
+            </tr>
+          </thead>
+          <tbody id="usersBody">
+            <tr><td colspan="5" class="empty">불러오는 중...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div id="settingsModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>GCE 원격 서버 연결 설정</h3>
+      <div class="field" style="flex-direction: row; align-items: center; gap: 8px;">
+        <input id="cfgUseIap" type="checkbox" style="width: auto;" />
+        <label for="cfgUseIap" style="margin: 0; color: var(--text);">Google Cloud IAP 터널 자동 연결 (외부 3000/3443 포트 차단)</label>
+      </div>
+      <div id="iapFields">
+        <div class="field">
+          <label for="cfgIapProject">GCP 프로젝트 ID</label>
+          <input id="cfgIapProject" type="text" placeholder="keen-apogee-416409" />
+        </div>
+        <div class="field">
+          <label for="cfgIapZone">존 (Zone)</label>
+          <input id="cfgIapZone" type="text" placeholder="asia-northeast3-a" />
+        </div>
+        <div class="field">
+          <label for="cfgIapInstance">VM 인스턴스 이름</label>
+          <input id="cfgIapInstance" type="text" placeholder="discord-bot-seoul" />
+        </div>
+        <div class="field">
+          <label for="cfgIapRemotePort">원격 컨테이너 포트</label>
+          <input id="cfgIapRemotePort" type="number" min="1" max="65535" placeholder="3443" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="cfgHost">서버 IP / 호스트 (IAP 사용 시 127.0.0.1 고정)</label>
+        <input id="cfgHost" type="text" placeholder="127.0.0.1" />
+      </div>
+      <div class="field">
+        <label for="cfgPort">로컬 터널 포트 / 직접 연결 HTTPS 포트</label>
+        <input id="cfgPort" type="number" min="1" max="65535" placeholder="13000" />
+      </div>
+      <div class="actions" style="justify-content: flex-end;">
+        <button id="btnCloseModal" type="button">취소</button>
+        <button id="btnSaveCfg" type="button" class="primary">저장 후 연결</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const LOCAL_TOKEN = '__LOCAL_CSRF_TOKEN__';
+    let cachedUsers = [];
+
+    function showBanner(msg, type = 'error') {
+      const el = document.getElementById('alertBanner');
+      el.textContent = msg;
+      el.className = `banner show ${type}`;
+    }
+
+    function clearBanner() {
+      const el = document.getElementById('alertBanner');
+      el.className = 'banner';
+      el.textContent = '';
+    }
+
+    async function localFetch(url, options = {}) {
+      const headers = {
+        'X-Local-Token': LOCAL_TOKEN,
+        ...(options.headers || {}),
+      };
+      if (options.body && !headers['Content-Type']) {
+        headers['Content-Type'] = 'application/json';
+      }
+      const res = await fetch(url, { ...options, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    function formatUptime(ms) {
+      if (!ms || ms < 0) return '0초';
+      const totalSec = Math.floor(ms / 1000);
+      const d = Math.floor(totalSec / 86400);
+      const h = Math.floor((totalSec % 86400) / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      const parts = [];
+      if (d) parts.push(`${d}일`);
+      if (h) parts.push(`${h}시간`);
+      if (m) parts.push(`${m}분`);
+      parts.push(`${s}초`);
+      return parts.join(' ');
+    }
+
+    let iapPollHandle = null;
+
+    function applyIapBadge(iapStatus, useIapTunnel) {
+      const badge = document.getElementById('iapBadge');
+      if (!useIapTunnel || !iapStatus || iapStatus.state === 'disabled') {
+        badge.textContent = 'IAP 비활성 (직접 연결)';
+        badge.className = 'badge warn';
+        return;
+      }
+      if (iapStatus.state === 'ready' || iapStatus.state === 'external') {
+        badge.textContent = iapStatus.state === 'external' ? 'IAP 터널 재사용 중' : 'IAP 터널 연결됨';
+        badge.className = 'badge';
+        badge.title = iapStatus.detail || '';
+      } else if (iapStatus.state === 'starting') {
+        badge.textContent = 'IAP 터널 연결 중...';
+        badge.className = 'badge warn';
+        badge.title = iapStatus.detail || '';
+      } else {
+        badge.textContent = 'IAP 터널 오류';
+        badge.className = 'badge err';
+        badge.title = iapStatus.detail || '';
+      }
+    }
+
+    function syncIapFieldsVisibility() {
+      const checked = document.getElementById('cfgUseIap').checked;
+      document.getElementById('iapFields').style.display = checked ? 'block' : 'none';
+      document.getElementById('cfgHost').disabled = checked;
+      if (checked) {
+        document.getElementById('cfgHost').value = '127.0.0.1';
+      }
+    }
+
+    async function loadConfigInfo() {
+      const cfg = await localFetch('/local-api/config');
+      const modeText = cfg.useIapTunnel
+        ? `IAP 터널 (${cfg.iapInstance} / ${cfg.iapZone}:${cfg.iapRemotePort}) → https://127.0.0.1:${cfg.serverPort}`
+        : `직접 연결: https://${cfg.serverHost}:${cfg.serverPort}`;
+      document.getElementById('targetInfo').textContent =
+        `${modeText} · 로컬 UI 포트 ${cfg.localUiPort}`;
+      document.getElementById('cfgUseIap').checked = Boolean(cfg.useIapTunnel);
+      document.getElementById('cfgIapProject').value = cfg.iapProject || '';
+      document.getElementById('cfgIapZone').value = cfg.iapZone || '';
+      document.getElementById('cfgIapInstance').value = cfg.iapInstance || '';
+      document.getElementById('cfgIapRemotePort').value = cfg.iapRemotePort || 3443;
+      document.getElementById('cfgHost').value = cfg.serverHost;
+      document.getElementById('cfgPort').value = cfg.serverPort;
+      syncIapFieldsVisibility();
+      applyIapBadge(cfg.iapStatus, cfg.useIapTunnel);
+
+      const badge = document.getElementById('secBadge');
+      if (!cfg.keysReady) {
+        badge.textContent = '키 미생성 (keygen 필요)';
+        badge.className = 'badge warn';
+        showBanner(`클라이언트 키가 없습니다(${cfg.keysDir}). 먼저 node admin-client/keygen.js 를 실행하세요.`, 'error');
+      } else {
+        badge.textContent = 'mTLS TLS 1.3 + Ed25519';
+        badge.className = 'badge';
+      }
+      return cfg;
+    }
+
+    function renderTrials(trials) {
+      const area = document.getElementById('trialsArea');
+      area.replaceChildren();
+      if (!trials || trials.length === 0) {
+        area.className = 'empty';
+        area.textContent = '현재 진행 중인 약식 재판이 없습니다.';
+        return;
+      }
+      area.className = '';
+      const table = document.createElement('table');
+      const thead = document.createElement('thead');
+      const hrow = document.createElement('tr');
+      ['메시지 ID', '대상 유저', '내용', '찬성 / 반대', '남은 시간'].forEach((t) => {
+        const th = document.createElement('th');
+        th.textContent = t;
+        hrow.appendChild(th);
+      });
+      thead.appendChild(hrow);
+      table.appendChild(thead);
+
+      const tbody = document.createElement('tbody');
+      trials.forEach((tr) => {
+        const row = document.createElement('tr');
+        const tdId = document.createElement('td');
+        tdId.textContent = tr.messageId || '-';
+        const tdAuthor = document.createElement('td');
+        tdAuthor.textContent = tr.authorUsername ? `${tr.authorUsername} (${tr.authorId})` : (tr.authorId || '-');
+        const tdContent = document.createElement('td');
+        tdContent.textContent = (tr.content || '').slice(0, 80);
+        const tdVotes = document.createElement('td');
+        tdVotes.textContent = `${tr.yesVotes} / ${tr.noVotes}`;
+        const tdRemain = document.createElement('td');
+        tdRemain.textContent = `${Math.ceil((tr.remainingMs || 0) / 1000)}초`;
+        row.append(tdId, tdAuthor, tdContent, tdVotes, tdRemain);
+        tbody.appendChild(row);
+      });
+      table.appendChild(tbody);
+      area.appendChild(table);
+    }
+
+    async function loadStatus() {
+      const data = await localFetch('/local-api/bot/status');
+      const bot = data.bot || {};
+      document.getElementById('statBotState').textContent = bot.ready ? '온라인' : '연결 대기/오프라인';
+      document.getElementById('statBotTag').textContent = bot.tag ? `${bot.tag} (${bot.userId})` : '봇 태그 없음';
+      document.getElementById('statPing').textContent = bot.ping !== null && bot.ping !== undefined ? `${bot.ping} ms` : '-';
+      document.getElementById('statUptime').textContent = `업타임: ${formatUptime(bot.uptimeMs)}`;
+      document.getElementById('statCounts').textContent = `${data.totalUsers ?? 0}명 / ${(data.activeTrials || []).length}건`;
+      document.getElementById('statLatency').textContent =
+        `응답 지연: ${data._meta?.latencyMs ?? '-'} ms · Node ${data.nodeVersion || ''}`;
+
+      const guildsEl = document.getElementById('statGuilds');
+      guildsEl.replaceChildren();
+      const guilds = bot.guilds || [];
+      if (guilds.length === 0) {
+        guildsEl.textContent = '표시할 서버 없음';
+      } else {
+        guilds.forEach((g) => {
+          const chip = document.createElement('span');
+          chip.className = 'guild-chip';
+          chip.textContent = `${g.name} (${g.memberCount ?? '?'})`;
+          guildsEl.appendChild(chip);
+        });
+      }
+
+      renderTrials(data.activeTrials || []);
+      return data;
+    }
+
+    function renderUsers() {
+      const query = document.getElementById('searchInput').value.trim().toLowerCase();
+      const tbody = document.getElementById('usersBody');
+      tbody.replaceChildren();
+
+      const filtered = cachedUsers.filter((u) => {
+        if (!query) return true;
+        const uname = (u.profile?.username || '').toLowerCase();
+        const gname = (u.profile?.globalName || '').toLowerCase();
+        return u.user_id.toLowerCase().includes(query) || uname.includes(query) || gname.includes(query);
+      });
+
+      if (filtered.length === 0) {
+        const row = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 5;
+        td.className = 'empty';
+        td.textContent = '표시할 유저가 없습니다.';
+        row.appendChild(td);
+        tbody.appendChild(row);
+        return;
+      }
+
+      filtered.forEach((u) => {
+        const row = document.createElement('tr');
+
+        const tdUser = document.createElement('td');
+        const cell = document.createElement('div');
+        cell.className = 'user-cell';
+        if (u.profile?.avatarUrl) {
+          const img = document.createElement('img');
+          img.className = 'avatar';
+          img.src = u.profile.avatarUrl;
+          img.alt = '';
+          cell.appendChild(img);
+        }
+        const meta = document.createElement('div');
+        meta.className = 'user-meta';
+        const nameEl = document.createElement('span');
+        nameEl.className = 'user-name';
+        nameEl.textContent = u.profile?.globalName || u.profile?.username || '미확인 유저';
+        const idEl = document.createElement('span');
+        idEl.className = 'user-id';
+        idEl.textContent = u.user_id;
+        idEl.title = '클릭하여 User ID 복사';
+        idEl.addEventListener('click', () => {
+          navigator.clipboard?.writeText(u.user_id);
+          showBanner(`복사됨: ${u.user_id}`, 'success');
+        });
+        meta.append(nameEl, idEl);
+        cell.appendChild(meta);
+        tdUser.appendChild(cell);
+
+        const tdScore = document.createElement('td');
+        const pill = document.createElement('span');
+        pill.className = `score-pill ${u.social_credit > 0 ? 'pos' : u.social_credit < 0 ? 'neg' : ''}`;
+        pill.textContent = String(u.social_credit);
+        tdScore.appendChild(pill);
+
+        const tdQuick = document.createElement('td');
+        const quickBox = document.createElement('div');
+        quickBox.className = 'row-actions';
+        [1, 5, -1, -5].forEach((delta) => {
+          const btn = document.createElement('button');
+          btn.className = 'sm';
+          btn.textContent = delta > 0 ? `+${delta}` : String(delta);
+          btn.addEventListener('click', () => adjustUser(u.user_id, delta));
+          quickBox.appendChild(btn);
+        });
+        tdQuick.appendChild(quickBox);
+
+        const tdSet = document.createElement('td');
+        const setBox = document.createElement('div');
+        setBox.className = 'row-actions';
+        const scoreInput = document.createElement('input');
+        scoreInput.type = 'number';
+        scoreInput.step = '1';
+        scoreInput.value = String(u.social_credit);
+        scoreInput.className = 'inline-input';
+        const setBtn = document.createElement('button');
+        setBtn.className = 'sm primary';
+        setBtn.textContent = '적용';
+        setBtn.addEventListener('click', () => setUserScore(u.user_id, Number(scoreInput.value)));
+        setBox.append(scoreInput, setBtn);
+        tdSet.appendChild(setBox);
+
+        const tdManage = document.createElement('td');
+        const delBtn = document.createElement('button');
+        delBtn.className = 'sm danger';
+        delBtn.textContent = '삭제';
+        delBtn.addEventListener('click', () => deleteUserRecord(u.user_id));
+        tdManage.appendChild(delBtn);
+
+        row.append(tdUser, tdScore, tdQuick, tdSet, tdManage);
+        tbody.appendChild(row);
+      });
+    }
+
+    async function loadUsers(fetchMissing = false) {
+      const qs = fetchMissing ? '?fetchMissing=1' : '';
+      const data = await localFetch(`/local-api/bot/users${qs}`);
+      cachedUsers = data.users || [];
+      renderUsers();
+    }
+
+    async function adjustUser(userId, amount) {
+      try {
+        clearBanner();
+        await localFetch(`/local-api/bot/users/${encodeURIComponent(userId)}/adjust`, {
+          method: 'POST',
+          body: JSON.stringify({ amount }),
+        });
+        await Promise.all([loadUsers(false), loadStatus()]);
+      } catch (error) {
+        showBanner(error.message, 'error');
+      }
+    }
+
+    async function setUserScore(userId, socialCredit) {
+      try {
+        clearBanner();
+        await localFetch(`/local-api/bot/users/${encodeURIComponent(userId)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ social_credit: socialCredit }),
+        });
+        await Promise.all([loadUsers(false), loadStatus()]);
+        showBanner(`유저 ${userId} 점수가 ${socialCredit}(으)로 설정되었습니다.`, 'success');
+      } catch (error) {
+        showBanner(error.message, 'error');
+      }
+    }
+
+    async function deleteUserRecord(userId) {
+      if (!confirm(`유저 ${userId} 레코드를 삭제할까요?`)) return;
+      try {
+        clearBanner();
+        await localFetch(`/local-api/bot/users/${encodeURIComponent(userId)}`, {
+          method: 'DELETE',
+        });
+        await Promise.all([loadUsers(false), loadStatus()]);
+        showBanner(`유저 ${userId} 레코드가 삭제되었습니다.`, 'success');
+      } catch (error) {
+        showBanner(error.message, 'error');
+      }
+    }
+
+    function scheduleIapPoll() {
+      if (iapPollHandle) clearTimeout(iapPollHandle);
+      iapPollHandle = setTimeout(async () => {
+        try {
+          const cfg = await loadConfigInfo();
+          if (cfg.iapStatus?.state === 'starting') {
+            scheduleIapPoll();
+          } else if (cfg.iapStatus?.state === 'ready' || cfg.iapStatus?.state === 'external') {
+            await refreshAll(false);
+          } else if (cfg.iapStatus?.state === 'error') {
+            showBanner(`IAP 터널 오류: ${cfg.iapStatus.detail}`, 'error');
+          }
+        } catch {
+          // ignore poll errors
+        }
+      }, 1500);
+    }
+
+    async function refreshAll(fetchMissing = false) {
+      clearBanner();
+      try {
+        const cfg = await loadConfigInfo();
+        if (!cfg.keysReady) return;
+        if (cfg.useIapTunnel && cfg.iapStatus?.state === 'starting') {
+          showBanner(`IAP 터널을 연결 중입니다... 잠시 후 자동으로 불러옵니다.`, 'success');
+          scheduleIapPoll();
+          return;
+        }
+        if (cfg.useIapTunnel && cfg.iapStatus?.state === 'error') {
+          showBanner(`IAP 터널 오류: ${cfg.iapStatus.detail}`, 'error');
+          return;
+        }
+        await Promise.all([loadStatus(), loadUsers(fetchMissing)]);
+      } catch (error) {
+        const badge = document.getElementById('secBadge');
+        badge.textContent = '연결 오류';
+        badge.className = 'badge err';
+        showBanner(error.message, 'error');
+      }
+    }
+
+    document.getElementById('btnRestartIap').addEventListener('click', async () => {
+      clearBanner();
+      try {
+        const res = await localFetch('/local-api/iap/restart', { method: 'POST' });
+        showBanner(`IAP 터널을 재시작했습니다: ${res.iapStatus?.detail || ''}`, 'success');
+        await refreshAll(false);
+      } catch (error) {
+        showBanner(`IAP 터널 재시작 실패: ${error.message}`, 'error');
+      }
+    });
+    document.getElementById('btnRefresh').addEventListener('click', () => refreshAll(false));
+    document.getElementById('btnFetchProfiles').addEventListener('click', () => refreshAll(true));
+    document.getElementById('btnTest').addEventListener('click', async () => {
+      clearBanner();
+      try {
+        const st = await loadStatus();
+        showBanner(`연결 성공! 응답 지연 ${st._meta?.latencyMs ?? '-'}ms`, 'success');
+      } catch (error) {
+        showBanner(`연결 테스트 실패: ${error.message}`, 'error');
+      }
+    });
+    document.getElementById('searchInput').addEventListener('input', renderUsers);
+    document.getElementById('addUserForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const userId = document.getElementById('newUserId').value.trim();
+      const score = Number(document.getElementById('newUserScore').value);
+      if (!userId) return;
+      await setUserScore(userId, score);
+      document.getElementById('newUserId').value = '';
+    });
+
+    const modal = document.getElementById('settingsModal');
+    document.getElementById('cfgUseIap').addEventListener('change', syncIapFieldsVisibility);
+    document.getElementById('btnSettings').addEventListener('click', () => modal.classList.add('show'));
+    document.getElementById('btnCloseModal').addEventListener('click', () => modal.classList.remove('show'));
+    document.getElementById('btnSaveCfg').addEventListener('click', async () => {
+      try {
+        const useIap = document.getElementById('cfgUseIap').checked;
+        await localFetch('/local-api/config', {
+          method: 'PUT',
+          body: JSON.stringify({
+            useIapTunnel: useIap,
+            iapProject: document.getElementById('cfgIapProject').value.trim(),
+            iapZone: document.getElementById('cfgIapZone').value.trim(),
+            iapInstance: document.getElementById('cfgIapInstance').value.trim(),
+            iapRemotePort: Number(document.getElementById('cfgIapRemotePort').value),
+            serverHost: useIap ? '127.0.0.1' : document.getElementById('cfgHost').value.trim(),
+            serverPort: Number(document.getElementById('cfgPort').value),
+          }),
+        });
+        modal.classList.remove('show');
+        await refreshAll(false);
+      } catch (error) {
+        showBanner(error.message, 'error');
+      }
+    });
+
+    refreshAll(false);
+  </script>
+</body>
+</html>
